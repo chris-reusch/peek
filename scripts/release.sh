@@ -36,8 +36,18 @@ if [ -n "${PEEK_SIGN_KEYCHAIN:-}" ] && [ -n "${PEEK_SIGN_KEYCHAIN_PASSWORD_FILE:
     security unlock-keychain -p "$(cat "$PEEK_SIGN_KEYCHAIN_PASSWORD_FILE")" "$PEEK_SIGN_KEYCHAIN"
 fi
 PEEK_BUILD_CONFIG=release scripts/bundle.sh
-if codesign -dv build/Peek.app 2>&1 | grep -q '^Authority=Apple Development'; then
-    echo "build/Peek.app is signed with an Apple Development certificate; not releasing it." >&2
+# The signer (codesign shows it from -dvv on). An Apple Development
+# certificate carries its owner's name and team; none means ad hoc.
+AUTHORITY=$(codesign -dvv build/Peek.app 2>&1 | sed -n 's/^Authority=//p' | head -1)
+case "$AUTHORITY" in
+    "" | "Apple Development"*)
+        echo "build/Peek.app isn't signed with a release identity (${AUTHORITY:-ad hoc}); not releasing it." >&2
+        exit 1 ;;
+esac
+# Nothing about the Mac that built it goes out: no file paths under its
+# home folder (a debug map, say) anywhere in the app.
+if LC_ALL=C grep -r -a -q -F "$HOME/" build/Peek.app; then
+    echo "build/Peek.app mentions this Mac's home folder; not releasing it." >&2
     exit 1
 fi
 rm -f "$ZIP"

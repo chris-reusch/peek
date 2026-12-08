@@ -29,6 +29,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # Redraw with: swift Icon/make-icon.swift Icon/AppIcon.icns
 cp Icon/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp "$(swift build -c "$CONFIG" --arch arm64 --show-bin-path)/Peek" "$APP/Contents/MacOS/Peek"
+# Release builds drop the linker's debug map: it names every object file by
+# its full path on the Mac that built it, home folder included.
+if [ "$CONFIG" = release ]; then
+    strip -S "$APP/Contents/MacOS/Peek"
+fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
