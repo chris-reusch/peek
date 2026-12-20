@@ -11,8 +11,18 @@ import AppKit
 ///   hide
 ///   dump <bundle id>               print the app's window list to stderr
 ///   switcher [behind]           the ⌘Tab switcher, without the keys
-///   status                      permissions and the last snapshot error,
-///                               written to <pipe path>.status
+///   status                      permissions, the last snapshot error and
+///                               the panel's state, written to <pipe path>.status
+///
+/// The Dock hover, played without a mouse on the Dock:
+///   hover <bundle id> [behind]  the Dock reports the mouse on that app's icon
+///   unhover                     ... and off it
+///   mouse panel|icon|away|<x> <y>   where Peek thinks the mouse is
+///   mouse real                  the real mouse again
+///   fakewindows <count> [seconds]   every app has made-up windows, listed
+///                               that slowly (a busy app); "off" for real ones
+///   after <seconds> <command>   runs the command later
+///   quit
 @MainActor
 final class DevHook {
     private let controller: PeekController
@@ -53,21 +63,53 @@ final class DevHook {
         switch command {
         case "show":
             guard words.count > 1, let app = NSRunningApplication.runningApplications(withBundleIdentifier: words[1]).first else { return }
-            controller.show(app, anchor: anchor, behind: behind)
+            controller.show(app, anchor: anchor, behind: behind, pinned: true)
         case "demo":
             let count = words.dropFirst().compactMap { Int($0) }.first ?? 3
             demo(count: count, anchor: anchor, behind: behind)
         case "hide":
-            controller.hide()
+            controller.hide("hide command")
             switcher.close()
         case "switcher":
             switcher.preview(behind: behind)
+        case "hover":
+            guard words.count > 1, let app = NSRunningApplication.runningApplications(withBundleIdentifier: words[1]).first else { return }
+            controller.dockHover(DockItem(url: app.bundleURL, title: app.localizedName ?? "", frame: anchor), behind: behind)
+        case "unhover":
+            controller.dockHover(nil)
+        case "mouse":
+            switch words.dropFirst().first {
+            case "panel": controller.devMouse = CGPoint(x: controller.panel.frame.midX, y: controller.panel.frame.midY)
+            case "icon": controller.devMouse = CGPoint(x: anchor.midX, y: anchor.midY)
+            case "away": controller.devMouse = CGPoint(x: screen.minX + 40, y: screen.maxY - 40)
+            case "real", nil: controller.devMouse = nil
+            default:
+                guard words.count > 2, let x = Double(words[1]), let y = Double(words[2]) else { return }
+                controller.devMouse = CGPoint(x: x, y: y)
+            }
+        case "fakewindows":
+            guard words.dropFirst().first != "off" else { controller.devWindows = nil; return }
+            let count = words.count > 1 ? Int(words[1]) ?? 3 : 3
+            let delay = words.count > 2 ? Double(words[2]) ?? 0 : 0
+            controller.devWindows = { pid in
+                Thread.sleep(forTimeInterval: delay)
+                return Self.demoWindows(count: count, pid: pid)
+            }
+        case "after":
+            guard words.count > 2, let seconds = Double(words[1]) else { return }
+            let rest = Array(words.dropFirst(2))
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.run(rest) }
+        case "quit":
+            NSApp.terminate(nil)
         case "status":
             let report = """
                 accessibility \(AXIsProcessTrusted())
                 screen recording \(CGPreflightScreenCaptureAccess())
                 switcher keys \(switcher.keys.running)
                 last snapshot error \(controller.thumbs.lastError ?? "none")
+                panel visible \(controller.panel.isVisible)
+                panel presented \(controller.presented)
+                hides \(controller.hides.joined(separator: ", "))
 
                 """
             try? report.write(toFile: path + ".status", atomically: true, encoding: .utf8)
@@ -104,15 +146,19 @@ final class DevHook {
 
     private func demo(count: Int, anchor: CGRect, behind: Bool) {
         let app = NSRunningApplication.current
-        let titles = ["Inbox — 3 unread", "README.md", "Peek — Build Succeeded", "Untitled", "A very long window title that won't fit on the card", "Downloads"]
-        let windows = (0..<count).map { i in
-            WindowInfo(id: CGWindowID(900_000 + i), pid: app.processIdentifier, owner: app.processIdentifier, title: titles[i % titles.count],
-                       frame: CGRect(x: 0, y: 0, width: i % 3 == 1 ? 900 : 1400, height: i % 3 == 1 ? 1100 : 900),
-                       minimized: i == 3, ax: nil)
-        }
-        controller.present(app, windows: windows, anchor: anchor, behind: behind, gen: -1)
+        let windows = Self.demoWindows(count: count, pid: app.processIdentifier)
+        controller.present(app, windows: windows, anchor: anchor, behind: behind, pinned: true, gen: -1)
         for (i, w) in windows.enumerated() where i % 2 == 0 && !w.minimized {
             controller.panel.setImage(Self.swatch(hue: CGFloat(i) / CGFloat(max(count, 1)), size: w.frame.size), for: w.id)
+        }
+    }
+
+    nonisolated static func demoWindows(count: Int, pid: pid_t) -> [WindowInfo] {
+        let titles = ["Inbox — 3 unread", "README.md", "Peek — Build Succeeded", "Untitled", "A very long window title that won't fit on the card", "Downloads"]
+        return (0..<count).map { i in
+            WindowInfo(id: CGWindowID(900_000 + i), pid: pid, owner: pid, title: titles[i % titles.count],
+                       frame: CGRect(x: 0, y: 0, width: i % 3 == 1 ? 900 : 1400, height: i % 3 == 1 ? 1100 : 900),
+                       minimized: i == 3, ax: nil)
         }
     }
 

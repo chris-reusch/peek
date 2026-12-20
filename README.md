@@ -58,7 +58,10 @@ Security**:
 
 - **Accessibility** (required): to see which Dock icon is under the mouse,
   and to bring forward, close and quit windows. Turn Peek on under
-  *Accessibility*.
+  *Accessibility*. On newer macOS, where that list shows only screen
+  readers and similar tools, it's *System & App Protection Override*
+  instead: click +, choose Peek, and let it control your entire Mac and
+  all apps.
 - **Screen Recording** (optional): for the window snapshots. Without it,
   the cards show the app's icon instead. Turn Peek on under *Screen &
   System Audio Recording* (*Screen Recording* on macOS 14), then quit and
@@ -171,6 +174,12 @@ Accessibility; to test the real thing, start the app from Finder with
 `launchctl setenv PEEK_DEV_FIFO /tmp/peek.fifo` set (and unset it after).
 While the screen is locked, Accessibility returns no real windows and the
 panel doesn't appear.
+
+`scripts/hover-test.sh` checks when the preview comes and goes. It plays
+Dock hovers through the pipe (`hover`, `unhover`) with a stand-in mouse
+(`mouse panel|icon|away`) and made-up, slow window lists (`fakewindows`).
+It runs a debug copy with `PEEK_DEV_OFFLINE` set, so it needs no
+permissions and leaves your Dock, mouse and ⌘Tab alone.
 
 ## Not yet
 

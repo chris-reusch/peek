@@ -19,7 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
         statusItem = item
 
-        switcher.willShow = { [weak self] in self?.controller.hide() }
+        switcher.willShow = { [weak self] in self?.controller.hide("switcher") }
         // Every Accessibility call gives up after half a second (the default
         // is about six), so a busy app or Dock can't stall Peek, nor the key
         // taps that run on its main thread.
@@ -29,6 +29,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #if DEBUG
         let dev = ProcessInfo.processInfo.environment["PEEK_DEV_FIFO"]
         if let dev { devHook = DevHook(path: dev, controller: controller, switcher: switcher) }
+        // PEEK_DEV_OFFLINE: the test pipe only. No Dock watching, no ⌘Tab,
+        // and clicks don't close the panel, so a test copy run beside the
+        // real Peek leaves the person at the Mac alone.
+        if ProcessInfo.processInfo.environment["PEEK_DEV_OFFLINE"] != nil {
+            controller.devOffline = true
+            return
+        }
         #else
         let dev: String? = nil
         #endif
@@ -100,14 +107,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: "Quit Peek", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
 
+    /// The page where apps get Accessibility: "Accessibility" until macOS
+    /// split it, now "System & App Protection Override" (the old link opens
+    /// the new "Accessibility" page, which lists only screen readers and
+    /// such).
     @objc private func openAccessibility() {
         askForAccessibility()
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility")!)
     }
 
     @objc private func openScreenRecording() {
         CGRequestScreenCaptureAccess()
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture")!)
     }
 
     /// Off gives ⌘Tab back to the system's app switcher.

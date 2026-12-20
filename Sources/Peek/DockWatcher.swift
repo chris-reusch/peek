@@ -90,6 +90,16 @@ final class DockWatcher {
         list = nil
     }
 
+    /// The app icon the Dock highlights right now, asked afresh.
+    func hovered() -> DockItem? {
+        list.flatMap(selectedApp)
+    }
+
+    /// Takes the Dock's highlight as it is now, without reporting it.
+    func resync() {
+        current = hovered()
+    }
+
     private func selectionChanged() {
         let item = list.flatMap(selectedApp)
         guard item != current else { return }
