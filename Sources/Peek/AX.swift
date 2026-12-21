@@ -128,4 +128,13 @@ enum Private {
         _ = postEvent(&psn, &bytes)
         return true
     }
+
+    /// Brings a process to the front without picking a window (it may have
+    /// none). Returns false when the calls aren't available.
+    static func bringToFront(pid: pid_t) -> Bool {
+        guard let getPSN, let setFront else { return false }
+        var psn = ProcessSerialNumber()
+        guard getPSN(pid, &psn) == noErr else { return false }
+        return setFront(&psn, 0, 0x200) == .success // kCPSUserGenerated
+    }
 }

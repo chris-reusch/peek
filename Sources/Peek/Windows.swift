@@ -13,6 +13,17 @@ struct WindowInfo {
     let minimized: Bool
     /// nil for windows on another Space, which Accessibility doesn't list.
     let ax: AXUIElement?
+    /// Not a window: the card of an app that's open with none (LibreOffice
+    /// once you've closed its last document), so ⌘Tab still gets you there.
+    var windowless = false
+
+    /// The card of an app with no window. Its id is made up from the top of
+    /// the range, where no real window's is (those count up from 1).
+    static func app(_ app: NSRunningApplication) -> WindowInfo {
+        let pid = app.processIdentifier
+        return WindowInfo(id: CGWindowID.max - CGWindowID(pid), pid: pid, owner: pid, title: app.localizedName ?? "",
+                          frame: .zero, minimized: false, ax: nil, windowless: true)
+    }
 }
 
 /// Lists, focuses and closes an app's windows. Every call may block on the
@@ -25,6 +36,22 @@ enum Windows {
     /// this Space (minimized ones too), CoreGraphics the z-order and the ones
     /// on other Spaces.
     static func list(pid: pid_t) -> [WindowInfo] {
+        list(pid: pid, stacking: stacking())
+    }
+
+    /// Front to back, every window on screen. Only the on-screen list is in
+    /// that order; the full one isn't (it tends to put newer windows first).
+    static func stacking() -> [CGWindowID: Int] {
+        let onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        var rank: [CGWindowID: Int] = [:]
+        for (i, d) in onScreen.enumerated() {
+            if let id = d[kCGWindowNumber as String] as? CGWindowID, rank[id] == nil { rank[id] = i }
+        }
+        return rank
+    }
+
+    private static func list(pid: pid_t, stacking rank: [CGWindowID: Int]) -> [WindowInfo] {
         let all = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
         let family = Set(family(of: pid))
@@ -51,6 +78,8 @@ enum Windows {
         }
 
         let currentSpaces = Private.currentSpaces()
+        // For a window with no title at all, like LibreOffice's Start Center.
+        let appName = NSRunningApplication(processIdentifier: pid)?.localizedName ?? ""
         var out: [WindowInfo] = []
         var seen = Set<CGWindowID>()
         for d in all {
@@ -63,7 +92,8 @@ enum Windows {
             let cgTitle = d[kCGWindowName as String] as? String ?? ""
             if let a = ax[id] {
                 seen.insert(id)
-                out.append(WindowInfo(id: id, pid: pid, owner: owner, title: a.title.isEmpty ? cgTitle : a.title,
+                let title = !a.title.isEmpty ? a.title : !cgTitle.isEmpty ? cgTitle : appName
+                out.append(WindowInfo(id: id, pid: pid, owner: owner, title: title,
                                       frame: frame, minimized: a.minimized, ax: a.el))
             } else if !(d[kCGWindowIsOnscreen as String] as? Bool ?? false),
                       !cgTitle.isEmpty, frame.width >= 100, frame.height >= 100,
@@ -77,7 +107,12 @@ enum Windows {
                 out.append(WindowInfo(id: id, pid: pid, owner: owner, title: cgTitle, frame: frame, minimized: false, ax: nil))
             }
         }
-        return out
+        // The ones on screen front to back, then the rest (minimized, other
+        // Spaces) as they came.
+        return out.enumerated().sorted { a, b in
+            let ra = rank[a.element.id] ?? Int.max, rb = rank[b.element.id] ?? Int.max
+            return ra != rb ? ra < rb : a.offset < b.offset
+        }.map(\.element)
     }
 
     /// The app plus the background helper apps inside its bundle. Some apps
@@ -97,27 +132,22 @@ enum Windows {
 
     /// Every app's windows for the switcher: the ones on screen front to
     /// back (the one you're in first), then the rest (minimized, other
-    /// Spaces) by app. Apps are asked in parallel, so one that's slow to
-    /// answer costs its own timeout, not everyone's.
-    static func all() -> [WindowInfo] {
+    /// Spaces) by app, then the apps open with no window. Apps are asked in
+    /// parallel, so one that's slow to answer costs its own timeout, not
+    /// everyone's. `front` is the app you're in (read on the main thread).
+    static func all(front: pid_t?) -> [WindowInfo] {
         let me = getpid()
-        let pids = NSWorkspace.shared.runningApplications
+        let apps = NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular && !$0.isTerminated && $0.processIdentifier != me }
-            .map(\.processIdentifier)
+        let rank = stacking()
         let lock = NSLock()
         var lists: [Int: [WindowInfo]] = [:]
-        DispatchQueue.concurrentPerform(iterations: pids.count) { i in
-            let l = list(pid: pids[i])
+        DispatchQueue.concurrentPerform(iterations: apps.count) { i in
+            let l = list(pid: apps[i].processIdentifier, stacking: rank)
             lock.withLock { lists[i] = l }
         }
-        let onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-            as? [[String: Any]] ?? []
-        var rank: [CGWindowID: Int] = [:]
-        for (i, d) in onScreen.enumerated() {
-            if let id = d[kCGWindowNumber as String] as? CGWindowID, rank[id] == nil { rank[id] = i }
-        }
-        let flat = (0..<pids.count).flatMap { i in (lists[i] ?? []).map { (app: i, w: $0) } }
-        return flat.sorted { a, b in
+        let flat = (0..<apps.count).flatMap { i in (lists[i] ?? []).map { (app: i, w: $0) } }
+        var out = flat.sorted { a, b in
             let ra = a.w.minimized ? nil : rank[a.w.id], rb = b.w.minimized ? nil : rank[b.w.id]
             switch (ra, rb) {
             case let (x?, y?): return x < y
@@ -126,11 +156,19 @@ enum Windows {
             case (nil, nil): return (a.app, a.w.minimized ? 1 : 0) < (b.app, b.w.minimized ? 1 : 0)
             }
         }.map(\.w)
+        // An app open with no window gets a card too, as the system's ⌘Tab
+        // lists it: at the end, or first if it's the app you're in, so a
+        // quick ⌘Tab still takes you to the window on top.
+        for (i, app) in apps.enumerated() where lists[i]?.isEmpty ?? true {
+            if app.processIdentifier == front { out.insert(.app(app), at: 0) } else { out.append(.app(app)) }
+        }
+        return out
     }
 
     static func focus(_ w: WindowInfo) {
         let app = NSRunningApplication(processIdentifier: w.pid)
         if app?.isHidden == true { app?.unhide() }
+        if w.windowless { return reopen(app) }
         if let el = w.ax {
             AXUIElementSetMessagingTimeout(el, timeout)
             if w.minimized {
@@ -143,6 +181,18 @@ enum Windows {
         if let el = w.ax {
             AXUIElementPerformAction(el, kAXRaiseAction as CFString)
         }
+    }
+
+    /// What a click on the app's Dock icon does: brings it forward and asks
+    /// it to reopen, so an app with no window shows one (LibreOffice its
+    /// Start Center).
+    private static func reopen(_ app: NSRunningApplication?) {
+        guard let app else { return }
+        if !Private.bringToFront(pid: app.processIdentifier) { app.activate(options: []) }
+        guard let url = app.bundleURL else { return }
+        let config = NSWorkspace.OpenConfiguration()
+        config.addsToRecentItems = false
+        NSWorkspace.shared.openApplication(at: url, configuration: config)
     }
 
     /// Presses the window's close button, as a click would; the app may

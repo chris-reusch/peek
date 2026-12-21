@@ -82,7 +82,9 @@ that Open at Login has been set up), in `~/Library/Preferences/app.peek.dock.pli
 ## What it does
 
 - **Dock previews.** Hover a Dock icon to see the app's windows as
-  snapshots, minimized ones and those on other Spaces included. Click one
+  snapshots, front to back, minimized ones and those on other Spaces
+  included. A window with no title, like LibreOffice's Start Center, goes
+  by the app's name. Click one
   to bring it forward: minimized windows are restored, and a window on
   another Space switches you there.
 - **Close and quit from the preview.** Hover a card and press **W** (or
@@ -92,9 +94,11 @@ that Open at Login has been set up), in `~/Library/Preferences/app.peek.dock.pli
   ⌘ and tap Tab to step through every app's windows as snapshots, front to
   back (⇧Tab or ← → go back and forth, ↑ ↓ a row). Let go of ⌘ or click a
   window to switch to it; Esc cancels. A quick ⌘Tab goes straight to the
-  window you were in before, even before the panel has drawn. "⌘Tab Shows
-  Every Window" in the menu-bar menu turns it off and gives ⌘Tab back to
-  the system.
+  window you were in before, even before the panel has drawn. Apps that
+  are open with no window (LibreOffice after you close its last document)
+  come last, as a card with their icon: picking one does what clicking its
+  Dock icon would. "⌘Tab Shows Every Window" in the menu-bar menu turns it
+  off and gives ⌘Tab back to the system.
 - The menu-bar menu also shows which permissions are on, and has Open at
   Login and Quit. The first launch from /Applications turns Open at Login
   on; after that, the menu item decides.
@@ -141,7 +145,7 @@ asks again.
 | file | what |
 |---|---|
 | `DockWatcher.swift` | Attaches an AXObserver to the Dock's list; reports the hovered app icon (re-attaches when the Dock restarts) |
-| `Windows.swift` | Lists an app's windows (Accessibility for this Space and minimized ones, CoreGraphics for z-order and other Spaces), focuses and closes them |
+| `Windows.swift` | Lists an app's windows (Accessibility for this Space and minimized ones, CoreGraphics for z-order and other Spaces), plus the apps open with no window for ⌘Tab; focuses and closes them |
 | `Thumbnails.swift` | ScreenCaptureKit snapshots and the small cache |
 | `PreviewPanel.swift` | The non-activating panel and its cards; placement for a bottom, left or right Dock |
 | `Switcher.swift`, `SwitcherKeys.swift` | The ⌘Tab switcher and its event tap |

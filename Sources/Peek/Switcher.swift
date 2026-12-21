@@ -190,9 +190,10 @@ final class SwitcherController {
         pendingSteps = 0
         commitWhenLoaded = false
         self.backwards = backwards
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         queue.async { [weak self] in
-            let all = Windows.all()
-            DispatchQueue.main.async { [weak self] in self?.loaded(all, gen: gen) }
+            let all = Windows.all(front: front)
+            DispatchQueue.main.async { [weak self] in self?.loaded(all, front: front, gen: gen) }
         }
     }
 
@@ -200,8 +201,9 @@ final class SwitcherController {
     func preview(behind: Bool) {
         generation += 1
         let gen = generation
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         queue.async { [weak self] in
-            let all = Windows.all()
+            let all = Windows.all(front: front)
             DispatchQueue.main.async { [weak self] in
                 guard let self, gen == self.generation else { return }
                 self.windows = all
@@ -211,11 +213,16 @@ final class SwitcherController {
         }
     }
 
-    private func loaded(_ all: [WindowInfo], gen: Int) {
+    /// `front`: the app you were in when ⌘Tab went down.
+    private func loaded(_ all: [WindowInfo], front: pid_t?, gen: Int) {
         guard gen == generation, keys.active || commitWhenLoaded else { return }
         windows = all
         guard !all.isEmpty else { return close() }
-        selected = wrap((backwards ? all.count - 1 : min(1, all.count - 1)) + pendingSteps)
+        // The first card is normally the window you're in, so ⌘Tab starts on
+        // the next. If the app you're in shows nothing here (its windows
+        // are minimized), the first card is already somewhere else.
+        let next = all[0].pid == front ? 1 : 0
+        selected = wrap((backwards ? all.count - 1 : min(next, all.count - 1)) + pendingSteps)
         if commitWhenLoaded { return commit() }
         willShow?()
         present(behind: false, gen: gen)
@@ -256,6 +263,14 @@ final class SwitcherController {
         guard !windows.isEmpty else { commitWhenLoaded = true; return }
         switchTo(windows[selected])
     }
+
+    #if DEBUG
+    /// Test pipe: a click on the card at `index`.
+    func devPick(_ index: Int) {
+        guard windows.indices.contains(index) else { return }
+        switchTo(windows[index])
+    }
+    #endif
 
     private func switchTo(_ w: WindowInfo) {
         close()

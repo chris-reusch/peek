@@ -21,9 +21,10 @@ final class Thumbnails {
     func cached(_ id: CGWindowID) -> CGImage? { cache[id] }
 
     /// A snapshot about `pixels` across, or nil if the window can't be
-    /// captured (minimized, gone, or no Screen Recording permission).
+    /// captured (minimized, gone, an app's card with no window, or no
+    /// Screen Recording permission).
     func capture(_ w: WindowInfo, pixels: CGFloat) async -> CGImage? {
-        guard !w.minimized, allowed, let content = await shareable(),
+        guard !w.minimized, !w.windowless, allowed, let content = await shareable(),
               let window = content.windows.first(where: { $0.windowID == w.id }) else { return nil }
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let scale = CGFloat(filter.pointPixelScale)

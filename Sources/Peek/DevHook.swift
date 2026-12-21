@@ -6,21 +6,27 @@ import AppKit
 /// from that named pipe, so the panel can be shown and screenshotted
 /// without a mouse on the Dock.
 ///
-///   show <bundle id> [behind]   preview that app's windows
+///   show <app> [behind]         preview that app's windows; <app> is a
+///                               bundle id, or a pid when two copies run
 ///   demo [count] [behind]       preview made-up windows (needs no permissions)
 ///   hide
-///   dump <bundle id>               print the app's window list to stderr
+///   dump <app>                  print the app's window list to stderr
+///   dump all [front pid]        the switcher's cards: app and kind, no titles
 ///   switcher [behind]           the ⌘Tab switcher, without the keys
+///   quicktab                    a quick ⌘Tab: switches without showing it
 ///   status                      permissions, the last snapshot error and
 ///                               the panel's state, written to <pipe path>.status
 ///
 /// The Dock hover, played without a mouse on the Dock:
-///   hover <bundle id> [behind]  the Dock reports the mouse on that app's icon
+///   hover <app> [behind]        the Dock reports the mouse on that app's icon
 ///   unhover                     ... and off it
 ///   mouse panel|icon|away|<x> <y>   where Peek thinks the mouse is
 ///   mouse real                  the real mouse again
 ///   fakewindows <count> [seconds]   every app has made-up windows, listed
 ///                               that slowly (a busy app); "off" for real ones
+///   pick <n>                    a click on the nth card (from 0) of the
+///                               switcher if it's up, else of the preview
+///   close <n>                   a click on that card's close button
 ///   after <seconds> <command>   runs the command later
 ///   quit
 @MainActor
@@ -54,6 +60,14 @@ final class DevHook {
         }
     }
 
+    /// An app by bundle id, or by pid when two copies of it run (a test
+    /// copy beside yours).
+    private func app(_ words: [String]) -> NSRunningApplication? {
+        guard words.count > 1 else { return nil }
+        if let pid = pid_t(words[1]) { return NSRunningApplication(processIdentifier: pid) }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: words[1]).first
+    }
+
     private func run(_ words: [String]) {
         guard let command = words.first else { return }
         let behind = words.contains("behind")
@@ -62,7 +76,7 @@ final class DevHook {
         let anchor = CGRect(x: screen.midX - 30, y: screen.minY + 4, width: 60, height: 60)
         switch command {
         case "show":
-            guard words.count > 1, let app = NSRunningApplication.runningApplications(withBundleIdentifier: words[1]).first else { return }
+            guard let app = app(words) else { return }
             controller.show(app, anchor: anchor, behind: behind, pinned: true)
         case "demo":
             let count = words.dropFirst().compactMap { Int($0) }.first ?? 3
@@ -72,8 +86,12 @@ final class DevHook {
             switcher.close()
         case "switcher":
             switcher.preview(behind: behind)
+        case "quicktab":
+            // ⌘Tab pressed and let go at once (the keys themselves are off).
+            switcher.keys.onStart?(false)
+            switcher.keys.onCommit?()
         case "hover":
-            guard words.count > 1, let app = NSRunningApplication.runningApplications(withBundleIdentifier: words[1]).first else { return }
+            guard let app = app(words) else { return }
             controller.dockHover(DockItem(url: app.bundleURL, title: app.localizedName ?? "", frame: anchor), behind: behind)
         case "unhover":
             controller.dockHover(nil)
@@ -99,6 +117,12 @@ final class DevHook {
             guard words.count > 2, let seconds = Double(words[1]) else { return }
             let rest = Array(words.dropFirst(2))
             DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.run(rest) }
+        case "pick":
+            guard words.count > 1, let i = Int(words[1]) else { return }
+            if switcher.panel.isVisible { switcher.devPick(i) } else { controller.devPick(i) }
+        case "close":
+            guard words.count > 1, let i = Int(words[1]) else { return }
+            controller.devClose(i)
         case "quit":
             NSApp.terminate(nil)
         case "status":
@@ -113,8 +137,19 @@ final class DevHook {
 
                 """
             try? report.write(toFile: path + ".status", atomically: true, encoding: .utf8)
+        case "dump" where words.dropFirst().first == "all":
+            // The switcher's cards in order: app and kind, no window titles.
+            // As if the app with this pid were the one you're in.
+            let front = words.count > 2 ? pid_t(words[2]) : NSWorkspace.shared.frontmostApplication?.processIdentifier
+            DispatchQueue.global().async {
+                let lines = Windows.all(front: front).enumerated().map { i, w in
+                    let kind = w.windowless ? "app" : w.minimized ? "min" : w.ax == nil ? "other-space" : "here"
+                    return "\(i)\t\(w.pid)\t\(NSRunningApplication(processIdentifier: w.pid)?.localizedName ?? "?")\t\(kind)"
+                }
+                self.append("all \(lines.count) cards\n" + lines.joined(separator: "\n") + "\n")
+            }
         case "dump":
-            guard words.count > 1, let app = NSRunningApplication.runningApplications(withBundleIdentifier: words[1]).first else { return }
+            guard let app = app(words) else { return }
             DispatchQueue.global().async {
                 let lines = Windows.list(pid: app.processIdentifier).map {
                     "\($0.id)\t\($0.minimized ? "min" : $0.ax == nil ? "other-space" : "here")\t\(Int($0.frame.width))x\(Int($0.frame.height))\t\($0.title)"
@@ -128,19 +163,24 @@ final class DevHook {
                 }
                 let report = "\(words[1]) pid \(app.processIdentifier): \(lines.count) windows\n" + lines.joined(separator: "\n")
                     + "\n" + ax.joined(separator: "\n") + "\n"
-                FileHandle.standardError.write(report.data(using: .utf8)!)
-                // Also to a file: a copy opened from Finder has no stderr.
-                if let h = FileHandle(forWritingAtPath: self.path + ".dump") ?? {
-                    FileManager.default.createFile(atPath: self.path + ".dump", contents: nil)
-                    return FileHandle(forWritingAtPath: self.path + ".dump")
-                }() {
-                    h.seekToEndOfFile()
-                    h.write(report.data(using: .utf8)!)
-                    try? h.close()
-                }
+                self.append(report)
             }
         default:
             break
+        }
+    }
+
+    /// To stderr and to <pipe path>.dump: a copy opened from Finder has no
+    /// stderr.
+    private nonisolated func append(_ report: String) {
+        FileHandle.standardError.write(report.data(using: .utf8)!)
+        if let h = FileHandle(forWritingAtPath: path + ".dump") ?? {
+            FileManager.default.createFile(atPath: path + ".dump", contents: nil)
+            return FileHandle(forWritingAtPath: path + ".dump")
+        }() {
+            h.seekToEndOfFile()
+            h.write(report.data(using: .utf8)!)
+            try? h.close()
         }
     }
 

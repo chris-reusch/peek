@@ -267,6 +267,22 @@ final class PeekController {
         }
     }
 
+    #if DEBUG
+    /// Test pipe: a click on the card at `index`.
+    func devPick(_ index: Int) {
+        let shown = panel.shownWindows
+        guard shown.indices.contains(index) else { return }
+        pick(shown[index])
+    }
+
+    /// Test pipe: a click on the close button of the card at `index`.
+    func devClose(_ index: Int) {
+        let shown = panel.shownWindows
+        guard shown.indices.contains(index) else { return }
+        close(shown[index])
+    }
+    #endif
+
     private func pick(_ w: WindowInfo) {
         hide("picked")
         axQueue.async { Windows.focus(w) }
