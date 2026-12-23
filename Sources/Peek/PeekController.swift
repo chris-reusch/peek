@@ -38,6 +38,8 @@ final class PeekController {
     private(set) var hides: [String] = []
     /// Test pipe: real clicks don't close the panel (see PEEK_DEV_OFFLINE).
     var devOffline = false
+    /// Test pipe: stands in for where the Dock has the hovered icon.
+    var devIcon: (() -> CGRect)?
     #endif
 
     private var mouse: NSPoint {
@@ -47,6 +49,9 @@ final class PeekController {
         return NSEvent.mouseLocation
     }
 
+    /// Seconds since the Mac started: a clock nothing sets.
+    private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
     static let showDelay = 0.08
     static let hideDelay = 0.25
     /// How often the mouse is checked while the panel is up.
@@ -54,6 +59,10 @@ final class PeekController {
     /// How far around its Dock icon the mouse still counts as on it (the
     /// panel sits 6 points above it).
     static let iconSlack: CGFloat = 8
+    /// How often an icon that's still on its way into view is looked at, and
+    /// for how long at most.
+    static let settleEvery: TimeInterval = 0.02
+    static let settleLimit: TimeInterval = 3
     /// How often the app you're in has its windows snapshotted.
     static let refreshEvery: TimeInterval = 60
 
@@ -128,12 +137,14 @@ final class PeekController {
         if panel.isVisible && target?.pid == app.processIdentifier { return }
         // A short wait so sweeping across the Dock doesn't flash previews;
         // none when one is already up and the mouse moves to the next icon.
-        let work = DispatchWorkItem { [weak self] in self?.show(app, anchor: item.frame, behind: behind) }
+        let seen = uptime
+        let work = DispatchWorkItem { [weak self] in self?.show(app, anchor: item.frame, seen: seen, behind: behind) }
         pendingShow = work
         DispatchQueue.main.asyncAfter(deadline: .now() + (panel.isVisible ? 0 : Self.showDelay), execute: work)
     }
 
-    func show(_ app: NSRunningApplication, anchor: CGRect, behind: Bool = false, pinned: Bool = false) {
+    /// `anchor` is the app's Dock icon, as `seen` at that time.
+    func show(_ app: NSRunningApplication, anchor: CGRect, seen: TimeInterval = 0, behind: Bool = false, pinned: Bool = false) {
         generation += 1
         let gen = generation
         let pid = app.processIdentifier
@@ -148,9 +159,43 @@ final class PeekController {
             DispatchQueue.main.async { [weak self] in
                 guard let self, gen == self.generation else { return }
                 guard !windows.isEmpty else { self.hide("no windows"); return }
-                self.present(app, windows: windows, anchor: anchor, behind: behind, pinned: pinned, gen: gen)
+                let present = { self.present(app, windows: windows, anchor: $0, behind: behind, pinned: pinned, gen: gen) }
+                if pinned { present(anchor) } else { self.whenInPlace(anchor, seen: seen, gen: gen, then: present) }
             }
         }
+    }
+
+    /// Calls `then` with where the hovered icon is once it stays there. A
+    /// Dock that hides says the mouse is on an icon when it has only begun to
+    /// slide into view: a preview put above the icon right then would end up
+    /// on top of the Dock.
+    private func whenInPlace(_ icon: CGRect, seen: TimeInterval, since: TimeInterval? = nil, gen: Int, then: @escaping (CGRect) -> Void) {
+        guard gen == generation else { return }
+        let now = uptime, since = since ?? now
+        var (icon, seen) = (icon, seen)
+        // (Two looks within one frame of the animation would find it still.)
+        if now - seen >= Self.settleEvery, let new = iconNow() {
+            if PreviewPanel.isInPlace(new, was: icon) { then(new); return }
+            (icon, seen) = (new, now)
+        }
+        if now - since > Self.settleLimit {
+            if PreviewPanel.isInPlace(icon, was: icon) && mouseIsHome() { then(icon) } else { hide("the Dock stayed away") }
+            return
+        }
+        let wait = now - seen >= Self.settleEvery ? Self.settleEvery : Self.settleEvery - (now - seen)
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            self?.whenInPlace(icon, seen: seen, since: since, gen: gen, then: then)
+        }
+    }
+
+    /// Where the icon the preview is for is now, if the Dock says the mouse is
+    /// on it.
+    private func iconNow() -> CGRect? {
+        #if DEBUG
+        if let devIcon { return devIcon() }
+        #endif
+        guard let target, let now = dock.hovered(), now.app?.processIdentifier == target.pid else { return nil }
+        return now.frame
     }
 
     /// `pinned` keeps it up wherever the mouse is (the test pipe's
@@ -228,11 +273,16 @@ final class PeekController {
             mouseTimer = nil
             return
         }
+        // An icon that has moved or grown since (magnification) isn't covered.
+        if !panel.frame.contains(mouse), let target, let now = iconNow(), panel.frame.intersects(now) {
+            self.target = (target.pid, now)
+            panel.follow(now)
+        }
         if mouseIsHome() {
             awaySince = nil
             return
         }
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = uptime
         guard let since = awaySince else {
             awaySince = now
             return
@@ -247,11 +297,10 @@ final class PeekController {
         let m = mouse
         if panel.isVisible && panel.frame.contains(m) { return true }
         if target.icon.insetBy(dx: -Self.iconSlack, dy: -Self.iconSlack).contains(m) { return true }
-        // The icon may have moved since it was hovered (a Dock sliding into
-        // view, magnification): ask the Dock where it is now.
-        guard let now = dock.hovered(), now.app?.processIdentifier == target.pid,
-              now.frame.insetBy(dx: -Self.iconSlack, dy: -Self.iconSlack).contains(m) else { return false }
-        self.target = (target.pid, now.frame)
+        // The icon may have moved since it was hovered (magnification, or an
+        // app that opened or quit): ask the Dock where it is now.
+        guard let now = iconNow(), now.insetBy(dx: -Self.iconSlack, dy: -Self.iconSlack).contains(m) else { return false }
+        self.target = (target.pid, now)
         return true
     }
 

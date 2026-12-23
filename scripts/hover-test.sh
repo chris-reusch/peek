@@ -18,17 +18,19 @@ while [ ! -p "$FIFO" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
 
 send() { printf '%s\n' "$@" > "$FIFO"; }
 FAILED=0
-# expect true|false <what>: whether the panel should be up now.
+# expect true|false <what> [status line]: whether the panel should be up now
+# (or what another line of the status should say).
 expect() {
+    line="${3:-panel visible}"
     rm -f "$FIFO.status"
     send status
     i=0
     while [ ! -s "$FIFO.status" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
-    got=$(sed -n 's/^panel visible //p' "$FIFO.status")
+    got=$(sed -n "s/^$line //p" "$FIFO.status")
     if [ "$got" = "$1" ]; then
         echo "ok    $2"
     else
-        echo "FAIL  $2 (panel visible: $got; $(grep '^hides' "$FIFO.status"))"
+        echo "FAIL  $2 ($line: $got; $(grep '^hides' "$FIFO.status"))"
         FAILED=1
     fi
 }
@@ -50,6 +52,18 @@ sleep 1; expect true "it stays while the mouse is in the panel"
 
 send "mouse away"
 sleep 1; expect false "it goes once the mouse leaves the panel"
+
+# A Dock that hides reports the mouse on an icon as it begins to slide into view.
+send hide unhover "slide 0.6" "mouse icon" "hover app.peek.dock behind"
+sleep 0.4; expect false "it waits while a hidden Dock slides into view"
+sleep 1; expect true "it comes once the Dock is there"
+expect true "... above its icon, not on top of it" "panel off the icon"
+
+send "grow 40"
+sleep 0.5; expect true "it makes room for an icon that grows" "panel off the icon"
+
+send hide unhover "hover app.peek.dock behind" "after 0.3 unhover" "after 0.3 mouse away"
+sleep 1.5; expect false "it stays away if the mouse leaves before the Dock is there"
 
 send quit
 i=0

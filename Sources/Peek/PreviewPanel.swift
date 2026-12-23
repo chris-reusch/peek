@@ -92,6 +92,12 @@ final class PreviewPanel: NSPanel {
         }
     }
 
+    /// The Dock icon it's for is at `icon` now.
+    func follow(_ icon: CGRect) {
+        anchor = icon
+        relayout()
+    }
+
     func setImage(_ image: CGImage, for id: CGWindowID) {
         cards.first { $0.info.id == id }?.setImage(image)
     }
@@ -140,6 +146,16 @@ final class PreviewPanel: NSPanel {
         origin.x = min(max(origin.x, bounds.minX), bounds.maxX - width)
         origin.y = min(max(origin.y, bounds.minY), bounds.maxY - height)
         setFrame(CGRect(origin: origin, size: CGSize(width: width, height: height)), display: true)
+    }
+
+    /// Whether a Dock icon that was at `was` a moment ago and is at `icon` now
+    /// is in view (a hidden Dock waits beyond the screen edge), and neither
+    /// slides in or out nor grows.
+    static func isInPlace(_ icon: CGRect, was: CGRect) -> Bool {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: icon.midX, y: icon.midY)) }) else { return false }
+        return edge(of: icon, on: screen.frame) == .bottom
+            ? abs(icon.minY - was.minY) < 1 && abs(icon.maxY - was.maxY) < 1
+            : abs(icon.minX - was.minX) < 1 && abs(icon.maxX - was.maxX) < 1
     }
 
     /// The Dock sits on whichever screen edge the icon is closest to.

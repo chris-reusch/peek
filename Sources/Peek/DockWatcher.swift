@@ -53,9 +53,11 @@ final class DockWatcher {
             .first { !$0.isTerminated }?.processIdentifier
     }
 
-    /// Attaches to the Dock that's running, unless it is already.
+    /// Attaches to the Dock that's running, unless it is already. (Now and
+    /// then, as apps start and quit, the list of running apps is without the
+    /// Dock for a moment, though it goes on running: then nothing changes.)
     private func followDock() {
-        guard attached == nil || attached != dock else { return }
+        guard let dock, dock != attached else { return }
         detach()
         attachTries = 0
         attach()

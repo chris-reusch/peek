@@ -20,6 +20,11 @@ import AppKit
 /// The Dock hover, played without a mouse on the Dock:
 ///   hover <app> [behind]        the Dock reports the mouse on that app's icon
 ///   unhover                     ... and off it
+///   slide <seconds>             the Dock hides: from now on it reports a hover
+///                               as it begins to slide into view, which takes
+///                               that long (0: it's always in view)
+///   grow <points>               the hovered icon is that much taller now, as
+///                               with the Dock's magnification
 ///   mouse panel|icon|away|<x> <y>   where Peek thinks the mouse is
 ///   mouse real                  the real mouse again
 ///   fakewindows <count> [seconds]   every app has made-up windows, listed
@@ -34,6 +39,8 @@ final class DevHook {
     private let controller: PeekController
     private let switcher: SwitcherController
     private let path: String
+    /// How long the Dock takes to slide into view.
+    private var slide: TimeInterval = 0
 
     init(path: String, controller: PeekController, switcher: SwitcherController) {
         self.controller = controller
@@ -92,9 +99,20 @@ final class DevHook {
             switcher.keys.onCommit?()
         case "hover":
             guard let app = app(words) else { return }
-            controller.dockHover(DockItem(url: app.bundleURL, title: app.localizedName ?? "", frame: anchor), behind: behind)
+            let icon = Self.sliding(to: anchor, in: slide)
+            controller.devIcon = icon
+            controller.dockHover(DockItem(url: app.bundleURL, title: app.localizedName ?? "", frame: icon()), behind: behind)
         case "unhover":
             controller.dockHover(nil)
+        case "slide":
+            slide = words.dropFirst().first.flatMap(Double.init) ?? 0
+        case "grow":
+            guard let points = words.dropFirst().first.flatMap(Double.init), let icon = controller.devIcon else { return }
+            controller.devIcon = {
+                var r = icon()
+                r.size.height += points
+                return r
+            }
         case "mouse":
             switch words.dropFirst().first {
             case "panel": controller.devMouse = CGPoint(x: controller.panel.frame.midX, y: controller.panel.frame.midY)
@@ -132,6 +150,7 @@ final class DevHook {
                 switcher keys \(switcher.keys.running)
                 last snapshot error \(controller.thumbs.lastError ?? "none")
                 panel visible \(controller.panel.isVisible)
+                panel off the icon \(controller.panel.isVisible && !controller.panel.frame.intersects(controller.devIcon?() ?? anchor))
                 panel presented \(controller.presented)
                 hides \(controller.hides.joined(separator: ", "))
 
@@ -181,6 +200,18 @@ final class DevHook {
             h.seekToEndOfFile()
             h.write(report.data(using: .utf8)!)
             try? h.close()
+        }
+    }
+
+    /// Where an icon is that slides into view from below the screen, starting
+    /// now, on its way to `rest`.
+    private static func sliding(to rest: CGRect, in seconds: TimeInterval) -> () -> CGRect {
+        let start = ProcessInfo.processInfo.systemUptime
+        let hidden = rest.maxY + 5
+        return {
+            guard seconds > 0 else { return rest }
+            let t = min(1, (ProcessInfo.processInfo.systemUptime - start) / seconds)
+            return rest.offsetBy(dx: 0, dy: -hidden * (1 - t * t * (3 - 2 * t)))
         }
     }
 

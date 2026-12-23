@@ -150,7 +150,7 @@ asks again.
 | `PreviewPanel.swift` | The non-activating panel and its cards; placement for a bottom, left or right Dock |
 | `Switcher.swift`, `SwitcherKeys.swift` | The ⌘Tab switcher and its event tap |
 | `HoverKeys.swift` | Q and W over a Dock preview card (an event tap, on only while the preview shows) |
-| `PeekController.swift` | When to show, switch and hide (80 ms hover delay, 250 ms grace when leaving) |
+| `PeekController.swift` | When to show, switch and hide (80 ms hover delay, longer while a hidden Dock slides into view; 250 ms grace when leaving) |
 | `AX.swift` | Accessibility helpers, and the private calls (window id of an AX element, Spaces of a window and of each display, focusing a given window) looked up at runtime |
 | `DevHook.swift` | Development: commands over a named pipe |
 
@@ -179,11 +179,12 @@ Accessibility; to test the real thing, start the app from Finder with
 While the screen is locked, Accessibility returns no real windows and the
 panel doesn't appear.
 
-`scripts/hover-test.sh` checks when the preview comes and goes. It plays
-Dock hovers through the pipe (`hover`, `unhover`) with a stand-in mouse
-(`mouse panel|icon|away`) and made-up, slow window lists (`fakewindows`).
-It runs a debug copy with `PEEK_DEV_OFFLINE` set, so it needs no
-permissions and leaves your Dock, mouse and ⌘Tab alone.
+`scripts/hover-test.sh` checks when the preview comes and goes, and that it
+stays clear of its Dock icon. It plays Dock hovers through the pipe
+(`hover`, `unhover`) with a stand-in mouse (`mouse panel|icon|away`),
+made-up, slow window lists (`fakewindows`) and a hidden Dock that slides
+into view (`slide`). It runs a debug copy with `PEEK_DEV_OFFLINE` set, so
+it needs no permissions and leaves your Dock, mouse and ⌘Tab alone.
 
 ## Not yet
 
