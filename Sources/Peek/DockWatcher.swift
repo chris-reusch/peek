@@ -32,36 +32,49 @@ final class DockWatcher {
     private let log = Logger(subsystem: "app.peek.dock", category: "dock")
     private var observer: AXObserver?
     private var list: AXUIElement?
+    /// The Dock it's attached to.
+    private var attached: pid_t?
     private var attachTries = 0
+    private var retry: DispatchWorkItem?
+    private var running: NSKeyValueObservation?
 
     func start() {
-        let center = NSWorkspace.shared.notificationCenter
-        center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] n in
-            let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            guard app?.bundleIdentifier == "com.apple.dock" else { return }
-            MainActor.assumeIsolated { self?.reattach() }
+        // The Dock is started again now and then (after "killall Dock", or a
+        // crash). It isn't an app with a Dock icon itself, so no "did launch"
+        // notification comes for it; the list of running apps has it.
+        running = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _, _ in
+            DispatchQueue.main.async { [weak self] in self?.followDock() }
         }
-        reattach()
+        followDock()
     }
 
-    /// Attaches to the running Dock, retrying for a few seconds after a
-    /// Dock relaunch while its list isn't there yet.
-    private func reattach() {
+    private var dock: pid_t? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock")
+            .first { !$0.isTerminated }?.processIdentifier
+    }
+
+    /// Attaches to the Dock that's running, unless it is already.
+    private func followDock() {
+        guard attached == nil || attached != dock else { return }
         detach()
         attachTries = 0
         attach()
     }
 
+    /// Tries for a few seconds: a Dock that has just started doesn't have its
+    /// list yet.
     private func attach() {
+        retry?.cancel()
         if tryAttach() { return }
         attachTries += 1
         guard attachTries < 20 else { log.error("couldn't attach to the Dock"); return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.attach() }
+        let work = DispatchWorkItem { [weak self] in self?.attach() }
+        retry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 
     private func tryAttach() -> Bool {
-        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return false }
-        let pid = dock.processIdentifier
+        guard let pid = dock else { return false }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.5)
         guard let list = AX.elements(app, kAXChildrenAttribute).first(where: { AX.string($0, kAXRoleAttribute) == kAXListRole }) else { return false }
@@ -78,6 +91,7 @@ final class DockWatcher {
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(obs), .defaultMode)
         observer = obs
         self.list = list
+        attached = pid
         log.info("attached to the Dock (pid \(pid))")
         return true
     }
@@ -88,6 +102,8 @@ final class DockWatcher {
         }
         observer = nil
         list = nil
+        attached = nil
+        current = nil
     }
 
     /// The app icon the Dock highlights right now, asked afresh.

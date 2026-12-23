@@ -292,17 +292,11 @@ final class PeekController {
     /// "Save changes?" keeps it, and so does the card.
     private func close(_ w: WindowInfo) {
         let gen = generation
-        axQueue.async { [weak self, axQueue] in
-            guard Windows.close(w) else { return }
-            axQueue.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                guard !Windows.list(pid: w.pid).contains(where: { $0.id == w.id }) else { return }
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, gen == self.generation else { return }
-                    self.thumbs.forget(w.id)
-                    self.panel.remove(w.id)
-                    if !self.panel.isVisible { self.hide("last card closed") }
-                }
-            }
+        Windows.close(w, on: axQueue) { [weak self] in
+            guard let self, gen == self.generation else { return }
+            self.thumbs.forget(w.id)
+            self.panel.remove(w.id)
+            if !self.panel.isVisible { self.hide("last card closed") }
         }
     }
 }

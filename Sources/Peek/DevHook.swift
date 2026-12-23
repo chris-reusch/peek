@@ -143,7 +143,7 @@ final class DevHook {
             let front = words.count > 2 ? pid_t(words[2]) : NSWorkspace.shared.frontmostApplication?.processIdentifier
             DispatchQueue.global().async {
                 let lines = Windows.all(front: front).enumerated().map { i, w in
-                    let kind = w.windowless ? "app" : w.minimized ? "min" : w.ax == nil ? "other-space" : "here"
+                    let kind = w.windowless ? "app" : w.minimized ? "min" : w.ax == nil ? "other-space or busy" : "here"
                     return "\(i)\t\(w.pid)\t\(NSRunningApplication(processIdentifier: w.pid)?.localizedName ?? "?")\t\(kind)"
                 }
                 self.append("all \(lines.count) cards\n" + lines.joined(separator: "\n") + "\n")
@@ -152,7 +152,7 @@ final class DevHook {
             guard let app = app(words) else { return }
             DispatchQueue.global().async {
                 let lines = Windows.list(pid: app.processIdentifier).map {
-                    "\($0.id)\t\($0.minimized ? "min" : $0.ax == nil ? "other-space" : "here")\t\(Int($0.frame.width))x\(Int($0.frame.height))\t\($0.title)"
+                    "\($0.id)\t\($0.minimized ? "min" : $0.ax == nil ? "other-space or busy" : "here")\t\(Int($0.frame.width))x\(Int($0.frame.height))\t\($0.title)"
                 }
                 // What Accessibility itself returns, to tell "no windows" from
                 // "Accessibility not answering".

@@ -11,7 +11,8 @@ struct WindowInfo {
     /// CoreGraphics coordinates (y down).
     let frame: CGRect
     let minimized: Bool
-    /// nil for windows on another Space, which Accessibility doesn't list.
+    /// nil for windows on another Space, which Accessibility doesn't list,
+    /// and for those of an app that is too busy to answer.
     let ax: AXUIElement?
     /// Not a window: the card of an app that's open with none (LibreOffice
     /// once you've closed its last document), so ⌘Tab still gets you there.
@@ -33,8 +34,8 @@ enum Windows {
     static let timeout: Float = 0.25
 
     /// The app's windows, frontmost first: Accessibility gives the ones on
-    /// this Space (minimized ones too), CoreGraphics the z-order and the ones
-    /// on other Spaces.
+    /// this Space (minimized ones too), CoreGraphics the z-order, the ones on
+    /// other Spaces, and what's on screen of an app too busy to answer.
     static func list(pid: pid_t) -> [WindowInfo] {
         list(pid: pid, stacking: stacking())
     }
@@ -65,10 +66,15 @@ enum Windows {
         }
 
         var ax: [CGWindowID: (el: AXUIElement, title: String, minimized: Bool)] = [:]
+        var busy = Set<pid_t>()
         for p in askAX {
             let app = AXUIElementCreateApplication(p)
             AXUIElementSetMessagingTimeout(app, timeout)
-            for el in AX.elements(app, kAXWindowsAttribute) {
+            guard let windows = AX.elementsIfAnswered(app, kAXWindowsAttribute) else {
+                busy.insert(p)
+                continue
+            }
+            for el in windows {
                 guard let id = Private.windowID(el) else { continue }
                 // Skip palettes, sheets and other non-document windows.
                 if let sub = AX.string(el, kAXSubroleAttribute),
@@ -95,16 +101,19 @@ enum Windows {
                 let title = !a.title.isEmpty ? a.title : !cgTitle.isEmpty ? cgTitle : appName
                 out.append(WindowInfo(id: id, pid: pid, owner: owner, title: title,
                                       frame: frame, minimized: a.minimized, ax: a.el))
-            } else if !(d[kCGWindowIsOnscreen as String] as? Bool ?? false),
-                      !cgTitle.isEmpty, frame.width >= 100, frame.height >= 100,
+            } else if frame.width >= 100, frame.height >= 100,
                       (d[kCGWindowAlpha as String] as? Double ?? 1) > 0,
-                      Private.isOnAnotherSpace(id, current: currentSpaces) {
-                // Off screen, not known to Accessibility, and on a Space no
-                // display shows: a window on another Space. A hidden window
-                // on the Space you're in is an app's leftover, not one to
-                // switch to. (Titles need Screen Recording.)
+                      d[kCGWindowIsOnscreen as String] as? Bool ?? false
+                          ? busy.contains(owner)
+                          : !cgTitle.isEmpty && Private.isOnAnotherSpace(id, current: currentSpaces) {
+                // On screen, but its app couldn't say so. Or off screen, not
+                // known to Accessibility, and on a Space no display shows: a
+                // window on another Space. A hidden window on the Space you're
+                // in is an app's leftover, not one to switch to. (Titles need
+                // Screen Recording.)
                 seen.insert(id)
-                out.append(WindowInfo(id: id, pid: pid, owner: owner, title: cgTitle, frame: frame, minimized: false, ax: nil))
+                out.append(WindowInfo(id: id, pid: pid, owner: owner, title: cgTitle.isEmpty ? appName : cgTitle,
+                                      frame: frame, minimized: false, ax: nil))
             }
         }
         // The ones on screen front to back, then the rest (minimized, other
@@ -203,6 +212,23 @@ enum Windows {
         AXUIElementSetMessagingTimeout(el, timeout)
         guard let button = AX.element(el, kAXCloseButtonAttribute) else { return false }
         return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
+    }
+
+    /// Closes the window, then looks for it every quarter of a second, for
+    /// up to three, and calls `gone` once it isn't there any more: some take
+    /// a while (an animation, a slow app, "Save changes?"). Works on `queue`;
+    /// calls back on the main one.
+    static func close(_ w: WindowInfo, on queue: DispatchQueue, gone: @escaping @MainActor () -> Void) {
+        func look(_ tries: Int) {
+            queue.asyncAfter(deadline: .now() + 0.25) {
+                if list(pid: w.pid).contains(where: { $0.id == w.id }) {
+                    if tries > 1 { look(tries - 1) }
+                } else {
+                    DispatchQueue.main.async { gone() }
+                }
+            }
+        }
+        queue.async { if close(w) { look(12) } }
     }
 
     /// Quits the app as its Quit menu item would (it may still ask to save).

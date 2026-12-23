@@ -32,6 +32,13 @@ enum AX {
         (value(el, name) as? [AXUIElement]) ?? []
     }
 
+    /// The same, or nil if the app is too busy to answer.
+    static func elementsIfAnswered(_ el: AXUIElement, _ name: String) -> [AXUIElement]? {
+        var v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, name as CFString, &v) != .cannotComplete else { return nil }
+        return (v as? [AXUIElement]) ?? []
+    }
+
     /// AXPosition + AXSize, in AX coordinates (origin at the top left of the
     /// primary screen, y down).
     static func frame(_ el: AXUIElement) -> CGRect? {

@@ -24,8 +24,7 @@ final class Thumbnails {
     /// captured (minimized, gone, an app's card with no window, or no
     /// Screen Recording permission).
     func capture(_ w: WindowInfo, pixels: CGFloat) async -> CGImage? {
-        guard !w.minimized, !w.windowless, allowed, let content = await shareable(),
-              let window = content.windows.first(where: { $0.windowID == w.id }) else { return nil }
+        guard !w.minimized, !w.windowless, allowed, let window = await shareable(w.id) else { return nil }
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let scale = CGFloat(filter.pointPixelScale)
         let size = window.frame.size
@@ -59,10 +58,20 @@ final class Thumbnails {
         while recent.count > limit { cache[recent.removeFirst()] = nil }
     }
 
-    /// The window list is costly to fetch (tens of ms), so it's shared by
-    /// all captures for two seconds.
-    private func shareable() async -> SCShareableContent? {
-        if let content, Date().timeIntervalSince(contentAt) < 2 { return content }
+    /// The window in the system's list. One that isn't in the list at hand
+    /// may have opened since: then it's looked for in a new one.
+    private func shareable(_ id: CGWindowID) async -> SCWindow? {
+        let now = Date()
+        for since in [now - 2, now] {
+            if let w = await shareable(since: since)?.windows.first(where: { $0.windowID == id }) { return w }
+        }
+        return nil
+    }
+
+    /// The system's list of windows, no older than `since`: costly to fetch
+    /// (tens of ms), so all captures share it.
+    private func shareable(since: Date) async -> SCShareableContent? {
+        if let content, contentAt >= since { return content }
         if let contentTask { return await contentTask.value }
         let task = Task { try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) }
         contentTask = task

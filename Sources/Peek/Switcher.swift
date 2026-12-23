@@ -298,14 +298,9 @@ final class SwitcherController {
     /// (an app asking "Save changes?" keeps it).
     private func closeWindow(_ w: WindowInfo) {
         let gen = generation
-        queue.async { [weak self] in
-            guard Windows.close(w) else { return }
-            Thread.sleep(forTimeInterval: 0.3)
-            guard !Windows.list(pid: w.pid).contains(where: { $0.id == w.id }) else { return }
-            DispatchQueue.main.async { [weak self] in
-                guard let self, gen == self.generation else { return }
-                self.drop(w.id)
-            }
+        Windows.close(w, on: queue) { [weak self] in
+            guard let self, gen == self.generation else { return }
+            self.drop(w.id)
         }
     }
 
