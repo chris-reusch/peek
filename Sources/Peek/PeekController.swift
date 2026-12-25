@@ -111,7 +111,7 @@ final class PeekController {
     }
 
     private func snapshotFront() {
-        guard thumbs.allowed, let app = NSWorkspace.shared.frontmostApplication,
+        guard thumbs.allowed, let app = Windows.frontApp(),
               app.processIdentifier != getpid(), app.activationPolicy == .regular else { return }
         let pid = app.processIdentifier
         // Big enough for the ⌘Tab cards, the larger of the two.

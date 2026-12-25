@@ -11,7 +11,8 @@ import AppKit
 ///   demo [count] [behind]       preview made-up windows (needs no permissions)
 ///   hide
 ///   dump <app>                  print the app's window list to stderr
-///   dump all [front pid]        the switcher's cards: app and kind, no titles
+///   dump all [front pid]        the switcher's cards: app and kind, no titles,
+///                               and the one ⌘Tab starts on
 ///   switcher [behind]           the ⌘Tab switcher, without the keys
 ///   quicktab                    a quick ⌘Tab: switches without showing it
 ///   status                      permissions, the last snapshot error and
@@ -157,15 +158,21 @@ final class DevHook {
                 """
             try? report.write(toFile: path + ".status", atomically: true, encoding: .utf8)
         case "dump" where words.dropFirst().first == "all":
-            // The switcher's cards in order: app and kind, no window titles.
-            // As if the app with this pid were the one you're in.
-            let front = words.count > 2 ? pid_t(words[2]) : NSWorkspace.shared.frontmostApplication?.processIdentifier
+            // The switcher's cards in order: app and kind, no window titles,
+            // and the one ⌘Tab starts on. As if the process with this pid (an
+            // app, or a helper of one) were in front.
+            let inFront = words.count > 2
+                ? pid_t(words[2]).flatMap { NSRunningApplication(processIdentifier: $0) }.map(Windows.app(of:))
+                : Windows.frontApp()
+            let front = inFront?.processIdentifier
             DispatchQueue.global().async {
-                let lines = Windows.all(front: front).enumerated().map { i, w in
+                let all = Windows.all(front: front)
+                let lines = all.enumerated().map { i, w in
                     let kind = w.windowless ? "app" : w.minimized ? "min" : w.ax == nil ? "other-space or busy" : "here"
                     return "\(i)\t\(w.pid)\t\(NSRunningApplication(processIdentifier: w.pid)?.localizedName ?? "?")\t\(kind)"
                 }
-                self.append("all \(lines.count) cards\n" + lines.joined(separator: "\n") + "\n")
+                let start = SwitcherController.start(in: all, front: front)
+                self.append("all \(lines.count) cards, starts on \(start)\n" + lines.joined(separator: "\n") + "\n")
             }
         case "dump":
             guard let app = app(words) else { return }

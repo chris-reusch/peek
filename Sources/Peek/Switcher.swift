@@ -190,7 +190,7 @@ final class SwitcherController {
         pendingSteps = 0
         commitWhenLoaded = false
         self.backwards = backwards
-        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let front = Windows.frontApp()?.processIdentifier
         queue.async { [weak self] in
             let all = Windows.all(front: front)
             DispatchQueue.main.async { [weak self] in self?.loaded(all, front: front, gen: gen) }
@@ -201,13 +201,13 @@ final class SwitcherController {
     func preview(behind: Bool) {
         generation += 1
         let gen = generation
-        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let front = Windows.frontApp()?.processIdentifier
         queue.async { [weak self] in
             let all = Windows.all(front: front)
             DispatchQueue.main.async { [weak self] in
                 guard let self, gen == self.generation else { return }
                 self.windows = all
-                self.selected = all.count > 1 ? 1 : 0
+                self.selected = Self.start(in: all, front: front)
                 self.present(behind: behind, gen: gen)
             }
         }
@@ -218,14 +218,17 @@ final class SwitcherController {
         guard gen == generation, keys.active || commitWhenLoaded else { return }
         windows = all
         guard !all.isEmpty else { return close() }
-        // The first card is normally the window you're in, so ⌘Tab starts on
-        // the next. If the app you're in shows nothing here (its windows
-        // are minimized), the first card is already somewhere else.
-        let next = all[0].pid == front ? 1 : 0
-        selected = wrap((backwards ? all.count - 1 : min(next, all.count - 1)) + pendingSteps)
+        selected = wrap((backwards ? all.count - 1 : Self.start(in: all, front: front)) + pendingSteps)
         if commitWhenLoaded { return commit() }
         willShow?()
         present(behind: false, gen: gen)
+    }
+
+    /// The card ⌘Tab starts on. The first is normally the window you're in,
+    /// so it's the next one. If the app you're in shows nothing here (its
+    /// windows are minimized), the first is already somewhere else.
+    nonisolated static func start(in all: [WindowInfo], front: pid_t?) -> Int {
+        all.count > 1 && all[0].pid == front ? 1 : 0
     }
 
     private func present(behind: Bool, gen: Int) {

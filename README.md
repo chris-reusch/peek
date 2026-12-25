@@ -145,7 +145,7 @@ asks again.
 | file | what |
 |---|---|
 | `DockWatcher.swift` | Attaches an AXObserver to the Dock's list; reports the hovered app icon (re-attaches when the Dock restarts) |
-| `Windows.swift` | Lists an app's windows (Accessibility for this Space and minimized ones, CoreGraphics for z-order and other Spaces), plus the apps open with no window for ⌘Tab; focuses and closes them |
+| `Windows.swift` | Lists an app's windows (Accessibility for this Space and minimized ones, CoreGraphics for z-order and other Spaces), plus the apps open with no window for ⌘Tab; focuses and closes them. Windows drawn by a helper inside an app (Steam's are) count as the app's |
 | `Thumbnails.swift` | ScreenCaptureKit snapshots and the small cache |
 | `PreviewPanel.swift` | The non-activating panel and its cards; placement for a bottom, left or right Dock |
 | `Switcher.swift`, `SwitcherKeys.swift` | The ⌘Tab switcher and its event tap |
@@ -185,6 +185,11 @@ stays clear of its Dock icon. It plays Dock hovers through the pipe
 made-up, slow window lists (`fakewindows`) and a hidden Dock that slides
 into view (`slide`). It runs a debug copy with `PEEK_DEV_OFFLINE` set, so
 it needs no permissions and leaves your Dock, mouse and ⌘Tab alone.
+
+`scripts/switcher-test.sh` checks which card ⌘Tab starts on, with small apps
+of its own: one that draws its window itself, and one built like Steam,
+where a helper inside the app does. It takes no focus and presses no keys;
+the terminal it runs in needs Accessibility.
 
 ## Not yet
 

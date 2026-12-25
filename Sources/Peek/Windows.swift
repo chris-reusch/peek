@@ -130,20 +130,45 @@ enum Windows {
     /// regular app that lives inside another (Xcode's Simulator) stays its
     /// own app.
     static func family(of pid: pid_t) -> [pid_t] {
-        guard let path = NSRunningApplication(processIdentifier: pid)?.bundleURL?.standardizedFileURL.path
-        else { return [pid] }
-        let prefix = path.hasSuffix("/") ? path : path + "/"
+        guard let app = NSRunningApplication(processIdentifier: pid), let folder = folder(of: app) else { return [pid] }
         return [pid] + NSWorkspace.shared.runningApplications.filter {
             $0.processIdentifier != pid && $0.activationPolicy != .regular && !$0.isTerminated
-                && ($0.bundleURL?.standardizedFileURL.path.hasPrefix(prefix) ?? false)
+                && ($0.bundleURL?.standardizedFileURL.path.hasPrefix(folder) ?? false)
         }.map(\.processIdentifier)
+    }
+
+    /// The other way round: the app a background helper belongs to (the
+    /// innermost, if apps are nested). Anything else is its own app.
+    static func app(of process: NSRunningApplication) -> NSRunningApplication {
+        guard process.activationPolicy != .regular, let path = process.bundleURL?.standardizedFileURL.path
+        else { return process }
+        var found: (app: NSRunningApplication, folder: String)?
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && !app.isTerminated {
+            guard let folder = folder(of: app), path.hasPrefix(folder),
+                  folder.count > found?.folder.count ?? 0 else { continue }
+            found = (app, folder)
+        }
+        return found?.app ?? process
+    }
+
+    /// An app's bundle, as the start of the path of everything inside it.
+    private static func folder(of app: NSRunningApplication) -> String? {
+        guard let path = app.bundleURL?.standardizedFileURL.path else { return nil }
+        return path.hasSuffix("/") ? path : path + "/"
+    }
+
+    /// The app you're in. macOS names the process in front, which can be a
+    /// helper: in Steam it's "Steam Helper", while the cards say Steam.
+    @MainActor
+    static func frontApp() -> NSRunningApplication? {
+        NSWorkspace.shared.frontmostApplication.map(app(of:))
     }
 
     /// Every app's windows for the switcher: the ones on screen front to
     /// back (the one you're in first), then the rest (minimized, other
     /// Spaces) by app, then the apps open with no window. Apps are asked in
     /// parallel, so one that's slow to answer costs its own timeout, not
-    /// everyone's. `front` is the app you're in (read on the main thread).
+    /// everyone's. `front` is the app you're in (`frontApp()`).
     static func all(front: pid_t?) -> [WindowInfo] {
         let me = getpid()
         let apps = NSWorkspace.shared.runningApplications
